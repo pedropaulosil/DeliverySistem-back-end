@@ -1,0 +1,23 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: entrega-ja-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/entregaja}
+    username: ${DB_USERNAME:entregaja}
+    password: ${DB_PASSWORD:entregaja_dev}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
