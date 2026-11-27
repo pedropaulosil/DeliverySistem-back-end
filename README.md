@@ -1,74 +1,99 @@
 # EntregaJá API
 
-API REST para um marketplace local de entregas, construída com Java 21, Spring Boot 3.5, Spring Data JPA e PostgreSQL.
+API REST do marketplace de entregas **entrega já**: catálogo, cupons, checkout com **PIX (Mercado Pago)**, rastreio com posição do entregador e previsão de entrega. Java 21, Spring Boot 3.5, JPA, Flyway, PostgreSQL (H2 no perfil `dev`).
 
-## Requisitos
-- JDK 21
+## Executar
 
-O Maven não precisa estar instalado: o projeto já inclui o Maven Wrapper (`mvnw` no Linux/macOS e `mvnw.cmd` no Windows). Na primeira execução ele baixa automaticamente o Maven 3.10.0 para `~/.m2/wrapper` e usa o JDK encontrado no `JAVA_HOME` ou no `PATH`.
+### Local (sem Docker)
+1. `run-api.bat` (Windows) sobe a API com o perfil `dev` e o front-end em `../entrega-ja-frontend/entrega-frontend`.
+2. Ou manualmente:
+   ```powershell
+   .\mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=dev
+   ```
+   No front-end: `npm run dev` (Vite em `http://localhost:5173`).
+3. API: `http://localhost:8080/api/health`. Console H2: `/h2-console` (`jdbc:h2:file:./data/entregaja`, usuário `sa`, senha vazia).
 
-## Executar localmente (sem Docker)
-1. Na pasta `entrega-backend`, execute `run-api.bat` (Windows). O script:
-   - sobe a API com o perfil `dev` (H2 em arquivo);
-   - sobe o front-end que está em `../entrega-ja-frontend/entrega-frontend` com `npm run dev` (na primeira vez roda `npm install`);
-   - abre o navegador em `http://localhost:5173` quando o front-end responde.
-   Use `Ctrl+C` para encerrar API e front-end juntos.
-2. Sem o script (Linux/macOS), rode `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` na API e `npm run dev` na pasta do front-end.
-3. A API fica em `http://localhost:8080` e o front-end em `http://localhost:5173`.
-4. Verifique `http://localhost:8080/api/health`.
+O perfil `dev` usa H2 em arquivo, Flyway desligado e `ddl-auto: create-drop`: o schema é recriado e o seed idempotente roda a cada subida, garantindo estoque cheio e nenhum `CHECK`/índice antigo. Os dados de demonstração são descartados quando a API encerra.
 
-O perfil `dev` usa o H2 em arquivo (`./data/entregaja.mv.db`), com o dialeto PostgreSQL. Os dados continuam disponíveis entre execuções; para começar do zero, pare a API e apague a pasta `data`. Com a API rodando, o console do H2 fica em `http://localhost:8080/h2-console` (JDBC URL `jdbc:h2:file:./data/entregaja`, usuário `sa`, senha vazia).
+### Testes
+```powershell
+.\mvnw.cmd test
+```
+Os testes de integração cobrem checkout PIX, aprovação mock, início da entrega, evolução da rota, autorização por conta/token de visitante e assinatura do webhook. `PostgresSchemaTest` sobe um PostgreSQL real (binário embarcado, sem Docker), aplica `V1`/`V2` com Flyway e confirma o `ddl-auto: validate` do JPA mais o seed determinístico.
 
-## Executar com PostgreSQL (Docker)
-O projeto continua pronto para PostgreSQL 17. Se você tiver Docker disponível:
-1. Suba o banco: `docker compose up -d`.
-2. Inicie a API no perfil padrão: `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run` (Linux/macOS).
+### PostgreSQL (perfil padrão)
+O `application.yml` usa Flyway + `ddl-auto: validate`. As migrações `V1__schema.sql` e `V2__seed.sql` criam o schema completo e um seed determinístico de categorias, lojas com endereço/coordenadas, entregadores e clientes nomeados. O `DataSeeder` complementa produtos, cupons e banners de forma idempotente.
 
-Na primeira execução, o `DataSeeder` cadastra categorias, lojas e produtos demonstrativos, tanto no H2 quanto no PostgreSQL. O banco usa `ddl-auto=update` apenas para facilitar o protótipo; para produção, substitua por migrações versionadas do Flyway e `ddl-auto=validate`.
+```sql
+CREATE DATABASE entregaja;
+-- O usuário dono executa o Flyway; a aplicação em produção deve usar entrega_app.
+CREATE ROLE entregaja LOGIN PASSWORD '...';
+ALTER ROLE entrega_app LOGIN PASSWORD '...';
+ALTER ROLE entrega_readonly LOGIN PASSWORD '...';
+```
+
+## Pagamento
+
+- `PAYMENT_PROVIDER=mock` (padrão): gateway local funcional que gera QR/copia-e-cola PIX e permite aprovação manual via `POST /api/orders/{id}/payment/mock-approve` (somente com `ALLOW_MOCK_APPROVAL=true`).
+- `PAYMENT_PROVIDER=mercadopago`: usa `POST /v1/payments` com `payment_method_id=pix`, `X-Idempotency-Key` e `notification_url`. Configure:
+  - `MERCADOPAGO_ACCESS_TOKEN`
+  - `MERCADOPAGO_WEBHOOK_SECRET`
+  - `MERCADOPAGO_NOTIFICATION_URL`
+
+O pedido nasce em `AWAITING_PAYMENT`. A confirmação (**webhook assinado** ou consulta via polling) muda o pedido para `CONFIRMED`, cria a `Delivery` e inicia a simulação da rota. Nenhum número de cartão, CVV ou token de cartão é gravado: apenas referência do provider, status, valor, QR e chave de idempotência. O webhook valida `X-Signature` (`ts`, `v1`) com HMAC-SHA256 e tolerância de 5 minutos.
+
+## Rastreio e localização
+
+- CEP: `GET /api/address/cep/{cep}` usa ViaCEP + Nominatim, com fallback determinístico offline (`estimated=true`).
+- O checkout aceita `deliveryLatitude`/`deliveryLongitude`; sem eles, o endereço é geocodificado.
+- `GET /api/orders/{id}/tracking` devolve status, progresso (0–100), ETA, distância, pontos da loja/cliente, posição atual e histórico do entregador (`trail`). O mini mapa no front-end desenha esse trajeto em SVG, sem depender de tiles externos.
+
+## Segurança do schema
+
+- Senhas com BCrypt (`password_hash`); tabela `payments` sem dados de cartão.
+- Token de rastreio de 256 bits enviado uma única vez ao cliente; no banco fica só o SHA-256 (`tracking_token_hash`).
+- Chave de idempotência única por cobrança e `provider_payment_id` único.
+- Papéis `entrega_app` (DML) e `entrega_readonly` (SELECT, sem `password_hash`); permissões padrão para tabelas futuras.
+- RLS habilitado em `customers`, `customer_orders`, `payments` e `deliveries`, com policies por `app.user_email` / `app.tracking_hash`.
+- Trilha de auditoria: trigger registra transições de status em `audit_log`.
+- Em produção, use `DB_USERNAME=entrega_app` e defina as variáveis de sessão por requisição para aplicar o RLS por cliente; sem elas, as policies mantêm o fluxo de demonstração funcional.
 
 ## Endpoints
+
 | Método | Rota | Função |
 |---|---|---|
-| GET | `/api/health` | Verifica a API |
-| GET | `/api/categories` | Lista categorias |
-| GET | `/api/stores` | Lista lojas; aceita `?categoryId=1` |
-| GET | `/api/stores/{id}` | Detalha uma loja |
-| GET | `/api/products` | Lista produtos; aceita `?storeId=1` ou `?search=burger` |
-| GET | `/api/coupons` | Lista cupons ativos já liberados |
-| GET | `/api/promotions` | Lista banners promocionais ativos |
-| POST | `/api/orders` | Cria pedido, aplica cupom e baixa estoque em transação |
-| GET | `/api/orders?email=...` | Consulta pedidos pelo e-mail |
-| GET | `/api/orders/{id}` | Consulta um pedido |
-| POST | `/api/auth/register` | Cria uma conta (nome, e-mail e senha) |
-| POST | `/api/auth/login` | Entra com e-mail e senha |
-| GET | `/api/auth/me` | Retorna nome, e-mail, endereço e telefone do perfil |
-| PUT | `/api/auth/me` | Atualiza nome, endereço e telefone do perfil |
+| GET | `/api/health` | Health check |
+| GET | `/api/categories`, `/api/stores`, `/api/products`, `/api/coupons`, `/api/promotions` | Catálogo |
+| GET | `/api/address/cep/{cep}` | Endereço + coordenadas |
+| POST | `/api/orders` | Checkout: cria pedido + cobrança PIX e devolve `trackingToken` |
+| GET | `/api/orders?email=...` | Histórico (exige Bearer do mesmo e-mail) |
+| GET | `/api/orders/{id}` | Detalhe (Bearer do dono ou `X-Tracking-Token`) |
+| GET | `/api/orders/{id}/payment` | Estado do pagamento |
+| POST | `/api/orders/{id}/payment/refresh` | Consulta o provider |
+| POST | `/api/orders/{id}/payment/mock-approve` | Aprovação manual (dev) |
+| GET | `/api/orders/{id}/tracking` | Posição do motoboy, progresso e ETA |
+| POST | `/api/payments/webhook/mercadopago` | Webhook assinado |
+| POST | `/api/auth/register`, `/api/auth/login` | Conta e sessão |
+| GET/PUT | `/api/auth/me` | Perfil |
 
-### Autenticação
-As senhas são armazenadas com hash BCrypt. O login retorna um token de sessão assinado (HMAC-SHA256) válido por 7 dias, usado no cabeçalho `Authorization: Bearer <token>`. Defina `AUTH_SECRET` em produção; o valor padrão serve apenas para desenvolvimento.
+### Exemplo de checkout
 
-### Cupons
-O campo opcional `couponCode` é validado no servidor: código ativo, horário de liberação, valor mínimo do pedido e categoria elegível. O desconto nunca supera o subtotal e é registrado no pedido junto com o código usado.
-
-### Exemplo de criação de pedido
 ```json
 {
-  "customerName": "Ana Silva",
+  "customerName": "Ana Beatriz Souza",
   "customerEmail": "ana@example.com",
-  "deliveryAddress": "Rua das Flores, 100, Centro",
-  "couponCode": "ENTREGA10",
+  "deliveryAddress": "Rua Augusta, 900 - Consolação, São Paulo/SP",
+  "deliveryLatitude": -23.5520,
+  "deliveryLongitude": -46.6610,
+  "requestId": "uuid-gerado-pelo-cliente",
   "items": [{"productId": 1, "quantity": 2}]
 }
 ```
 
-Regras já implementadas: validação de dados, quantidade máxima por item, verificação de disponibilidade/estoque, baixa transacional do estoque, restrição de um pedido conter produtos de uma única loja e aplicação de cupom com validação no servidor.
+Resposta: `{ "order": {...}, "trackingToken": "...", "payment": {...} }`. Guarde o `trackingToken` no navegador: ele é a única forma de um visitante acompanhar o pedido sem conta.
 
 ## Variáveis de ambiente
-- `DB_URL` (padrão `jdbc:postgresql://localhost:5432/entregaja`)
-- `DB_USERNAME` (padrão `entregaja`)
-- `DB_PASSWORD` (padrão `entregaja_dev`)
 
-As credenciais padrão são exclusivamente locais/de demonstração. Não as reutilize em produção.
+Veja `.env.example`. Resumo: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `AUTH_SECRET`, `PAYMENT_PROVIDER`, `ALLOW_MOCK_APPROVAL`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_NOTIFICATION_URL`, `TRACKING_SIMULATION_SECONDS`, `TRACKING_TICK_MS`.
 
-## Limitações e próximos passos antes de produção
-Este pacote é um MVP acadêmico/funcional, não um serviço pronto para receber pagamentos reais. Ainda precisam ser implementados: autorização por papéis, isolamento dos pedidos por usuário autenticado, painel de lojista/entregador, transições de status autorizadas, gateway de pagamento, cálculo de frete por distância, endereço geocodificado, rastreamento GPS, notificações, rate limiting, logs/auditoria, testes de integração, migrações Flyway e configuração de secrets/HTTPS. A autenticação básica já existe (cadastro/login/perfil com token assinado). O status inicial do pedido é `RECEIVED`; não há endpoint público para alterá-lo deliberadamente.
+Valores padrão são apenas locais. Nunca reutilize segredos de desenvolvimento em produção.

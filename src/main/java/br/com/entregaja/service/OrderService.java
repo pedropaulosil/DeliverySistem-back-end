@@ -1,39 +1,42 @@
 package br.com.entregaja.service;
 
 import br.com.entregaja.dto.OrderRequest;
-import br.com.entregaja.model.CustomerOrder;
-import br.com.entregaja.model.OrderItem;
-import br.com.entregaja.model.Product;
-import br.com.entregaja.model.Store;
-import br.com.entregaja.repository.CustomerOrderRepository;
-import br.com.entregaja.repository.ProductRepository;
+import br.com.entregaja.model.*;
+import br.com.entregaja.repository.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.security.SecureRandom;
+import java.util.*;
 
 @Service
 public class OrderService {
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Base64.Encoder URL = Base64.getUrlEncoder().withoutPadding();
+
     private final ProductRepository products;
     private final CustomerOrderRepository orders;
+    private final CustomerRepository customers;
     private final CouponService coupons;
+    private final PaymentService payments;
+    private final GeoService geo;
 
-    public OrderService(ProductRepository products, CustomerOrderRepository orders, CouponService coupons) {
+    public OrderService(ProductRepository products, CustomerOrderRepository orders,
+                        CustomerRepository customers, CouponService coupons,
+                        PaymentService payments, GeoService geo) {
         this.products = products;
         this.orders = orders;
+        this.customers = customers;
         this.coupons = coupons;
+        this.payments = payments;
+        this.geo = geo;
     }
 
     @Transactional
-    public CustomerOrder create(OrderRequest request) {
+    public CheckoutResult create(OrderRequest request) {
         Map<Long, Integer> quantities = new LinkedHashMap<>();
         request.items().forEach(item -> quantities.merge(item.productId(), item.quantity(), Integer::sum));
 
@@ -62,14 +65,19 @@ public class OrderService {
         order.setCustomerName(request.customerName());
         order.setCustomerEmail(request.customerEmail());
         order.setDeliveryAddress(request.deliveryAddress());
+        order.setStatus(OrderStatus.AWAITING_PAYMENT);
+
+        GeoService.GeoPoint point = geo.resolve(request.deliveryAddress(),
+                request.deliveryLatitude(), request.deliveryLongitude());
+        order.setDeliveryLatitude(point.latitude());
+        order.setDeliveryLongitude(point.longitude());
+        order.setCustomer(resolveCustomer(request, point));
 
         for (Product product : selected) {
             int quantity = quantities.get(product.getId());
             subtotal = subtotal.add(product.getPrice().multiply(BigDecimal.valueOf(quantity)));
             product.setStock(product.getStock() - quantity);
-            if (product.getStock() == 0) {
-                product.setAvailable(false);
-            }
+            if (product.getStock() == 0) product.setAvailable(false);
             order.addItem(new OrderItem(product, store, quantity, product.getPrice()));
         }
 
@@ -83,6 +91,26 @@ public class OrderService {
         order.setSubtotal(subtotal);
         order.setDeliveryFee(fee);
         order.setTotal(subtotal.add(fee).subtract(discount));
-        return orders.save(order);
+
+        byte[] tokenBytes = new byte[32];
+        RANDOM.nextBytes(tokenBytes);
+        String trackingToken = URL.encodeToString(tokenBytes);
+        order.setTrackingTokenHash(TokenHasher.sha256(trackingToken));
+
+        orders.save(order);
+        Payment payment = payments.create(order, request.requestId());
+        return new CheckoutResult(order, trackingToken, payment);
     }
+
+    private Customer resolveCustomer(OrderRequest request, GeoService.GeoPoint point) {
+        if (request.customerId() != null) {
+            return customers.findById(request.customerId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Cliente não encontrado."));
+        }
+        String email = request.customerEmail().trim().toLowerCase(Locale.ROOT);
+        return customers.findByEmailIgnoreCase(email).orElseGet(() -> customers.save(new Customer(
+                request.customerName().trim(), email, null, request.deliveryAddress(),
+                point.latitude(), point.longitude())));
+    }
+
 }

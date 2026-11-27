@@ -9,13 +9,15 @@ spring:
     password: ${DB_PASSWORD:entregaja_dev}
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
         format_sql: true
   flyway:
-    enabled: false
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
 management:
   endpoints:
     web:
@@ -24,3 +26,15 @@ management:
 app:
   auth:
     secret: ${AUTH_SECRET:entregaja-dev-secret-change-me}
+  payment:
+    provider: ${PAYMENT_PROVIDER:mock}
+    allow-mock-approval: ${ALLOW_MOCK_APPROVAL:false}
+    mercadopago:
+      access-token: ${MERCADOPAGO_ACCESS_TOKEN:}
+      webhook-secret: ${MERCADOPAGO_WEBHOOK_SECRET:}
+      notification-url: ${MERCADOPAGO_NOTIFICATION_URL:}
+      base-url: https://api.mercadopago.com
+  tracking:
+    # Em demonstracao o trajeto leva 4 min; em producao, ajuste para o prazo real.
+    simulation-seconds: ${TRACKING_SIMULATION_SECONDS:240}
+    tick-ms: ${TRACKING_TICK_MS:4000}

@@ -7,6 +7,9 @@ spring:
     username: sa
     password: ""
   jpa:
+    hibernate:
+      # Recria o schema a cada subida: evita checks/índices antigos após mudanças no modelo.
+      ddl-auto: create-drop
     database-platform: org.hibernate.dialect.H2Dialect
   flyway:
     enabled: false
@@ -14,3 +17,11 @@ spring:
     console:
       enabled: true
       path: /h2-console
+
+app:
+  payment:
+    provider: mock
+    allow-mock-approval: true
+  tracking:
+    simulation-seconds: 240
+    tick-ms: 4000

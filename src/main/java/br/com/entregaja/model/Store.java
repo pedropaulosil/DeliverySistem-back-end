@@ -43,16 +43,33 @@ public class Store {
     @Column(length = 40)
     private String offerLabel;
 
+    @Column(length = 300)
+    private String address;
+
+    @Column
+    private Double latitude;
+
+    @Column
+    private Double longitude;
+
     private boolean active = true;
 
     public Store(String name, String description, String imageUrl, BigDecimal deliveryFee,
                  Integer deliveryMinutes, Double rating, Category category) {
-        this(name, description, imageUrl, deliveryFee, deliveryMinutes, deliveryMinutes + 10, rating, category, null);
+        this(name, description, imageUrl, deliveryFee, deliveryMinutes, deliveryMinutes + 10,
+                rating, category, null, null, null, null);
     }
 
     public Store(String name, String description, String imageUrl, BigDecimal deliveryFee,
                  Integer deliveryMinutes, Integer deliveryMaxMinutes, Double rating,
                  Category category, String offerLabel) {
+        this(name, description, imageUrl, deliveryFee, deliveryMinutes, deliveryMaxMinutes,
+                rating, category, offerLabel, null, null, null);
+    }
+
+    public Store(String name, String description, String imageUrl, BigDecimal deliveryFee,
+                 Integer deliveryMinutes, Integer deliveryMaxMinutes, Double rating,
+                 Category category, String offerLabel, String address, Double latitude, Double longitude) {
         this.name = name;
         this.description = description;
         this.imageUrl = imageUrl;
@@ -62,5 +79,8 @@ public class Store {
         this.rating = rating;
         this.category = category;
         this.offerLabel = offerLabel;
+        this.address = address;
+        this.latitude = latitude;
+        this.longitude = longitude;
     }
 }

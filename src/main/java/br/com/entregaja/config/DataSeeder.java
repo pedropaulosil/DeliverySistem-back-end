@@ -2,11 +2,15 @@ package br.com.entregaja.config;
 
 import br.com.entregaja.model.Category;
 import br.com.entregaja.model.Coupon;
+import br.com.entregaja.model.Courier;
+import br.com.entregaja.model.Customer;
 import br.com.entregaja.model.Product;
 import br.com.entregaja.model.Promotion;
 import br.com.entregaja.model.Store;
 import br.com.entregaja.repository.CategoryRepository;
 import br.com.entregaja.repository.CouponRepository;
+import br.com.entregaja.repository.CourierRepository;
+import br.com.entregaja.repository.CustomerRepository;
 import br.com.entregaja.repository.ProductRepository;
 import br.com.entregaja.repository.PromotionRepository;
 import br.com.entregaja.repository.StoreRepository;
@@ -17,12 +21,13 @@ import org.springframework.context.annotation.Configuration;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 
-/** Carga inicial idempotente: só cria registros que ainda não existem. */
+/** Carga inicial idempotente: só cria registros que ainda não existem e preenche lacunas antigas. */
 @Configuration
 public class DataSeeder {
     @Bean
     CommandLineRunner seed(CategoryRepository categories, StoreRepository stores, ProductRepository products,
-                           CouponRepository coupons, PromotionRepository promotions) {
+                           CouponRepository coupons, PromotionRepository promotions,
+                           CourierRepository couriers, CustomerRepository customers) {
         return args -> {
             Category restaurants = category(categories, "Restaurantes", "🍔");
             Category markets = category(categories, "Mercados", "🛒");
@@ -43,37 +48,64 @@ public class DataSeeder {
             Category beers = category(categories, "Cervejas", "🍺");
 
             Store burger = store(stores, "Burguer da Vila", "Hambúrgueres artesanais e acompanhamentos",
-                    "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=900", "5.90", 30, 40, 4.8, restaurants, "R$ 5 off");
+                    "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=900", "5.90", 30, 40, 4.8, restaurants, "R$ 5 off",
+                    "Rua Augusta, 1200 - Consolação, São Paulo/SP", -23.5561, -46.6613);
             Store pizza = store(stores, "Forno & Massa", "Pizzas e massas preparadas na hora",
-                    "https://images.unsplash.com/photo-1513104890138-7c749659a591?w=900", "7.50", 40, 50, 4.7, italian, null);
+                    "https://images.unsplash.com/photo-1513104890138-7c749659a591?w=900", "7.50", 40, 50, 4.7, italian, null,
+                    "Rua Harmonia, 860 - Vila Madalena, São Paulo/SP", -23.5544, -46.6912);
             Store marketStore = store(stores, "Mercadinho Central", "Itens essenciais para o dia a dia",
-                    "https://images.unsplash.com/photo-1542838132-92c53300491e?w=900", "0", 20, 30, 4.6, markets, "Entrega grátis");
+                    "https://images.unsplash.com/photo-1542838132-92c53300491e?w=900", "0", 20, 30, 4.6, markets, "Entrega grátis",
+                    "Rua da Consolação, 2200 - Jardins, São Paulo/SP", -23.5662, -46.6686);
             Store pharmacyStore = store(stores, "Bem-Estar Farmácia", "Cuidados pessoais e higiene",
-                    "https://images.unsplash.com/photo-1601600576337-c1d8a0d1373c?w=900", "6.00", 25, 35, 4.8, pharmacy, null);
+                    "https://images.unsplash.com/photo-1601600576337-c1d8a0d1373c?w=900", "6.00", 25, 35, 4.8, pharmacy, null,
+                    "Av. Paulista, 900 - Bela Vista, São Paulo/SP", -23.5625, -46.6515);
             Store cafeStore = store(stores, "Café do Pátio", "Cafés, doces e pães fresquinhos",
-                    "https://images.unsplash.com/photo-1445116572660-236099ec97a0?w=900", "4.90", 15, 25, 4.9, sweets, null);
+                    "https://images.unsplash.com/photo-1445116572660-236099ec97a0?w=900", "4.90", 15, 25, 4.9, sweets, null,
+                    "Rua Fradique Coutinho, 500 - Pinheiros, São Paulo/SP", -23.5620, -46.6850);
             Store drinksStore = store(stores, "Bebidas da Esquina", "Refrigerantes, sucos e gelados",
-                    "https://images.unsplash.com/photo-1544145945-f90425340c7e?w=900", "0", 20, 30, 4.7, drinks, "Bebida gelada");
+                    "https://images.unsplash.com/photo-1544145945-f90425340c7e?w=900", "0", 20, 30, 4.7, drinks, "Bebida gelada",
+                    "Rua Teodoro Sampaio, 700 - Pinheiros, São Paulo/SP", -23.5602, -46.6785);
             Store beerStore = store(stores, "Gelada Express", "Cervejas geladas e gelo",
-                    "https://images.unsplash.com/photo-1516594915697-87eb3b1c14ea?w=900", "5.00", 25, 35, 4.6, beers, "Em 30 min");
+                    "https://images.unsplash.com/photo-1516594915697-87eb3b1c14ea?w=900", "5.00", 25, 35, 4.6, beers, "Em 30 min",
+                    "Av. Rebouças, 1800 - Pinheiros, São Paulo/SP", -23.5660, -46.6805);
             Store snackStore = store(stores, "Lanche da Vila", "Salgados, burgers e batatas crocantes",
-                    "https://images.unsplash.com/photo-1550547660-d9450f859349?w=900", "4.50", 25, 35, 4.7, snacks, "R$ 5 off");
+                    "https://images.unsplash.com/photo-1550547660-d9450f859349?w=900", "4.50", 25, 35, 4.7, snacks, "R$ 5 off",
+                    "Rua Girassol, 300 - Vila Madalena, São Paulo/SP", -23.5518, -46.6890);
             Store mealStore = store(stores, "Marmita Mil Grau", "Pratos prontos, grelhados e saladas",
-                    "https://images.unsplash.com/photo-1547592180-85f173990554?w=900", "0", 35, 45, 4.8, meals, "R$ 5 off");
+                    "https://images.unsplash.com/photo-1547592180-85f173990554?w=900", "0", 35, 45, 4.8, meals, "R$ 5 off",
+                    "Rua Bela Cintra, 1400 - Consolação, São Paulo/SP", -23.5595, -46.6630);
             Store acaiStore = store(stores, "Açaí da Praça", "Açaí, sorvetes e complementos",
-                    "https://images.unsplash.com/photo-1590301157890-4810ed352733?w=900", "4.00", 20, 30, 4.8, acai, null);
+                    "https://images.unsplash.com/photo-1590301157890-4810ed352733?w=900", "4.00", 20, 30, 4.8, acai, null,
+                    "Praça Victor Civita - Pinheiros, São Paulo/SP", -23.5520, -46.7040);
             Store healthyStore = store(stores, "Verde & Leve", "Saladas, bowls e opções vegetarianas",
-                    "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=900", "7.00", 30, 40, 4.7, healthy, null);
+                    "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=900", "7.00", 30, 40, 4.7, healthy, null,
+                    "Rua dos Pinheiros, 900 - Pinheiros, São Paulo/SP", -23.5650, -46.6880);
             Store sushiStore = store(stores, "Sushi Kami", "Sushis, sashimis e combinados",
-                    "https://images.unsplash.com/photo-1579871494447-9811cf80d66c?w=900", "8.90", 45, 60, 4.9, japanese, null);
+                    "https://images.unsplash.com/photo-1579871494447-9811cf80d66c?w=900", "8.90", 45, 60, 4.9, japanese, null,
+                    "Rua Oscar Freire, 1200 - Jardins, São Paulo/SP", -23.5680, -46.6720);
             Store petStore = store(stores, "Pet Amigo", "Ração, brinquedos e cuidados para pets",
-                    "https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=900", "8.00", 40, 55, 4.6, pets, "30% off");
+                    "https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=900", "8.00", 40, 55, 4.6, pets, "30% off",
+                    "Rua Capote Valente, 500 - Pinheiros, São Paulo/SP", -23.5615, -46.6770);
             Store mallStore = store(stores, "Shopping Center", "Moda, eletrônicos e utilidades",
-                    "https://images.unsplash.com/photo-1519567241046-7f570eee3ce6?w=900", "10.00", 60, 80, 4.5, shopping, "R$ 10 off");
+                    "https://images.unsplash.com/photo-1519567241046-7f570eee3ce6?w=900", "10.00", 60, 80, 4.5, shopping, "R$ 10 off",
+                    "Av. Paulista, 1578 - Bela Vista, São Paulo/SP", -23.5670, -46.6480);
             Store wholesaleStore = store(stores, "Atacadista Express", "Compras em quantidade para casa e negócio",
-                    "https://images.unsplash.com/photo-1601599963565-b7f49edd1bd2?w=900", "9.90", 60, 90, 4.5, wholesale, "R$ 10 off");
+                    "https://images.unsplash.com/photo-1601599963565-b7f49edd1bd2?w=900", "9.90", 60, 90, 4.5, wholesale, "R$ 10 off",
+                    "Rua Pio XI, 1500 - Vila Yara, São Paulo/SP", -23.5365, -46.7150);
             Store soupStore = store(stores, "Sopa da Vovó", "Sopas e caldos fresquinhos",
-                    "https://images.unsplash.com/photo-1547592166-23ac45744acd?w=900", "5.50", 25, 35, 4.7, soups, null);
+                    "https://images.unsplash.com/photo-1547592166-23ac45744acd?w=900", "5.50", 25, 35, 4.7, soups, null,
+                    "Rua Cardoso de Almeida, 800 - Perdizes, São Paulo/SP", -23.5340, -46.6800);
+
+            courier(couriers, "Rafael Nunes", "Moto", -23.5550, -46.6650);
+            courier(couriers, "Juliana Prado", "Moto", -23.5660, -46.6890);
+            courier(couriers, "Diego Martins", "Moto", -23.5410, -46.7020);
+
+            customer(customers, "Ana Beatriz Souza", "ana.souza@exemplo.com", "(11) 98888-1001",
+                    "Rua Augusta, 900 - Consolação, São Paulo/SP", -23.5520, -46.6610);
+            customer(customers, "Bruno Henrique Lima", "bruno.lima@exemplo.com", "(11) 98888-2002",
+                    "Rua Fradique Coutinho, 300 - Pinheiros, São Paulo/SP", -23.5590, -46.6860);
+            customer(customers, "Carla Ferreira Mendes", "carla.mendes@exemplo.com", "(11) 98888-3003",
+                    "Av. Paulista, 1100 - Bela Vista, São Paulo/SP", -23.5635, -46.6540);
 
             product(products, "Clássico da Casa", "Pão brioche, hambúrguer, queijo e molho especial",
                     "29.90", "34.90", "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=600", 40, burger);
@@ -148,10 +180,46 @@ public class DataSeeder {
 
     private Store store(StoreRepository repository, String name, String description, String imageUrl,
                         String deliveryFee, int deliveryMinutes, int deliveryMaxMinutes, double rating,
-                        Category category, String offerLabel) {
-        return repository.findByName(name).orElseGet(() -> repository.save(new Store(name, description,
-                imageUrl, new BigDecimal(deliveryFee), deliveryMinutes, deliveryMaxMinutes,
-                rating, category, offerLabel)));
+                        Category category, String offerLabel, String address, Double latitude, Double longitude) {
+        Store existing = repository.findByName(name).orElse(null);
+        if (existing != null) {
+            // Lojas antigas criadas antes do tracking recebem endereço e coordenadas agora.
+            boolean changed = false;
+            if (existing.getAddress() == null || existing.getAddress().isBlank()) {
+                existing.setAddress(address);
+                changed = true;
+            }
+            if (existing.getLatitude() == null) {
+                existing.setLatitude(latitude);
+                changed = true;
+            }
+            if (existing.getLongitude() == null) {
+                existing.setLongitude(longitude);
+                changed = true;
+            }
+            return changed ? repository.save(existing) : existing;
+        }
+        return repository.save(new Store(name, description, imageUrl, new BigDecimal(deliveryFee),
+                deliveryMinutes, deliveryMaxMinutes, rating, category, offerLabel,
+                address, latitude, longitude));
+    }
+
+    private void courier(CourierRepository repository, String name, String vehicle, Double latitude, Double longitude) {
+        Courier existing = repository.findByName(name).orElse(null);
+        if (existing != null) {
+            if (existing.getLatitude() == null) existing.setLatitude(latitude);
+            if (existing.getLongitude() == null) existing.setLongitude(longitude);
+            existing.setActive(true);
+            repository.save(existing);
+            return;
+        }
+        repository.save(new Courier(name, vehicle, latitude, longitude));
+    }
+
+    private void customer(CustomerRepository repository, String name, String email, String phone,
+                          String address, Double latitude, Double longitude) {
+        if (repository.existsByEmailIgnoreCase(email)) return;
+        repository.save(new Customer(name, email.toLowerCase(), phone, address, latitude, longitude));
     }
 
     private void product(ProductRepository repository, String name, String description, String price,

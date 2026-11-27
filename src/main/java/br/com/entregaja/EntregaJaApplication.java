@@ -2,11 +2,12 @@ package br.com.entregaja;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
-
+@EnableScheduling
 public class EntregaJaApplication {
     public static void main(String[] args) {
-         SpringApplication.run(EntregaJaApplication.class, args);
-         }
+        SpringApplication.run(EntregaJaApplication.class, args);
+    }
 }

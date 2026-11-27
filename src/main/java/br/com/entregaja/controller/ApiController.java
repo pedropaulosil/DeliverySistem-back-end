@@ -1,20 +1,13 @@
 package br.com.entregaja.controller;
 
 import br.com.entregaja.dto.OrderRequest;
-import br.com.entregaja.model.Coupon;
-import br.com.entregaja.model.CustomerOrder;
-import br.com.entregaja.model.Promotion;
-import br.com.entregaja.model.Product;
-import br.com.entregaja.model.Store;
-import br.com.entregaja.repository.CategoryRepository;
-import br.com.entregaja.repository.CustomerOrderRepository;
-import br.com.entregaja.repository.ProductRepository;
-import br.com.entregaja.repository.PromotionRepository;
-import br.com.entregaja.repository.StoreRepository;
-import br.com.entregaja.service.CouponService;
-import br.com.entregaja.service.OrderService;
+import br.com.entregaja.model.*;
+import br.com.entregaja.repository.*;
+import br.com.entregaja.service.*;
+import br.com.entregaja.service.payment.WebhookSignatureVerifier;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,6 +16,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
@@ -34,26 +28,42 @@ public class ApiController {
     private final ProductRepository products;
     private final CustomerOrderRepository orders;
     private final PromotionRepository promotions;
+    private final CourierPositionRepository positions;
     private final CouponService couponService;
     private final OrderService orderService;
+    private final PaymentService paymentService;
+    private final AuthGuard auth;
+    private final GeoService geo;
+    private final WebhookSignatureVerifier signature;
+    private final boolean allowMockApproval;
 
     public ApiController(CategoryRepository categories, StoreRepository stores, ProductRepository products,
                          CustomerOrderRepository orders, PromotionRepository promotions,
-                         CouponService couponService, OrderService orderService) {
+                         CourierPositionRepository positions, CouponService couponService,
+                         OrderService orderService, PaymentService paymentService, AuthGuard auth,
+                         GeoService geo, WebhookSignatureVerifier signature,
+                         @Value("${app.payment.allow-mock-approval:false}") boolean allowMockApproval) {
         this.categories = categories;
         this.stores = stores;
         this.products = products;
         this.orders = orders;
         this.promotions = promotions;
+        this.positions = positions;
         this.couponService = couponService;
         this.orderService = orderService;
+        this.paymentService = paymentService;
+        this.auth = auth;
+        this.geo = geo;
+        this.signature = signature;
+        this.allowMockApproval = allowMockApproval;
     }
 
     public record CategoryView(Long id, String name, String emoji) {}
 
     public record StoreView(Long id, String name, String description, String imageUrl,
                             BigDecimal deliveryFee, Integer deliveryMinutes, Integer deliveryMaxMinutes,
-                            Double rating, String offerLabel, Long categoryId, String categoryName) {}
+                            Double rating, String offerLabel, Long categoryId, String categoryName,
+                            String address, Double latitude, Double longitude) {}
 
     public record ProductView(Long id, String name, String description, BigDecimal price,
                               BigDecimal oldPrice, String imageUrl, Integer stock,
@@ -62,15 +72,36 @@ public class ApiController {
     public record ItemView(Long productId, Long storeId, String productName, String imageUrl,
                            Integer quantity, BigDecimal unitPrice, BigDecimal total) {}
 
+    public record PaymentView(Long id, String provider, String method, String status, BigDecimal amount,
+                              String providerPaymentId, String pixQrCode, String pixQrCodeBase64,
+                              String pixCopyPaste, OffsetDateTime paidAt, String failureReason,
+                              boolean mockApprovable) {}
+
     public record OrderView(Long id, String customerName, String customerEmail, String deliveryAddress,
+                            Double deliveryLatitude, Double deliveryLongitude, Long customerId,
                             BigDecimal subtotal, BigDecimal deliveryFee, BigDecimal discount, String couponCode,
-                            BigDecimal total, String status, OffsetDateTime createdAt, List<ItemView> items) {}
+                            BigDecimal total, String status, OffsetDateTime createdAt,
+                            List<ItemView> items, PaymentView payment) {}
+
+    public record CheckoutView(OrderView order, String trackingToken, PaymentView payment) {}
 
     public record CouponView(Long id, String code, String title, String description, String offerLabel,
                              BigDecimal discountValue, BigDecimal minOrderValue,
                              String categoryScope, String releaseTime) {}
 
     public record PromotionView(Long id, String title, String subtitle, String badge, String tone) {}
+
+    public record AddressView(String cep, String street, String neighborhood, String city, String state,
+                              String formatted, Double latitude, Double longitude, boolean estimated) {}
+
+    public record PositionView(Double latitude, Double longitude, OffsetDateTime recordedAt) {}
+
+    public record TrackingView(Long orderId, String orderStatus, String deliveryStatus, Double progress,
+                               OffsetDateTime etaAt, String courierName, String courierVehicle,
+                               Double courierLatitude, Double courierLongitude,
+                               Double storeLatitude, Double storeLongitude,
+                               Double customerLatitude, Double customerLongitude,
+                               Double distanceKm, List<PositionView> trail) {}
 
     @GetMapping("/health")
     public String health() {
@@ -124,28 +155,116 @@ public class ApiController {
                 .toList();
     }
 
-    @PostMapping("/orders")
-    public OrderView createOrder(@Valid @RequestBody OrderRequest request) {
-        return view(orderService.create(request));
+    @GetMapping("/address/cep/{cep}")
+    public AddressView cep(@PathVariable String cep) {
+        GeoService.AddressView view = geo.cep(cep);
+        return new AddressView(view.cep(), view.street(), view.neighborhood(), view.city(), view.state(),
+                view.formatted(), view.latitude(), view.longitude(), view.estimated());
     }
 
+    @PostMapping("/orders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CheckoutView createOrder(@Valid @RequestBody OrderRequest request) {
+        CheckoutResult result = orderService.create(request);
+        return new CheckoutView(view(result.order()), result.trackingToken(), view(result.payment()));
+    }
+
+    /** Historico: exige sessao e so devolve pedidos da propria conta. */
     @GetMapping("/orders")
-    public List<OrderView> orders(@RequestParam @Email String email) {
+    public List<OrderView> orders(@RequestParam @Email String email,
+                                  @RequestHeader(value = "Authorization", required = false) String authorization) {
+        auth.requireOwner(email, authorization);
         return orders.findByCustomerEmailIgnoreCaseOrderByCreatedAtDesc(email).stream()
                 .map(this::view).toList();
     }
 
     @GetMapping("/orders/{id}")
-    public OrderView order(@PathVariable Long id) {
-        return orders.findById(id).map(this::view)
+    public OrderView order(@PathVariable Long id,
+                           @RequestHeader(value = "Authorization", required = false) String authorization,
+                           @RequestHeader(value = "X-Tracking-Token", required = false) String trackingToken) {
+        return view(authorizedOrder(id, authorization, trackingToken));
+    }
+
+    @GetMapping("/orders/{id}/payment")
+    public PaymentView payment(@PathVariable Long id,
+                               @RequestHeader(value = "Authorization", required = false) String authorization,
+                               @RequestHeader(value = "X-Tracking-Token", required = false) String trackingToken) {
+        CustomerOrder order = authorizedOrder(id, authorization, trackingToken);
+        return order.getPayment() == null ? null : view(order.getPayment());
+    }
+
+    @PostMapping("/orders/{id}/payment/refresh")
+    public PaymentView refresh(@PathVariable Long id,
+                               @RequestHeader(value = "Authorization", required = false) String authorization,
+                               @RequestHeader(value = "X-Tracking-Token", required = false) String trackingToken) {
+        authorizedOrder(id, authorization, trackingToken);
+        return view(paymentService.refresh(id));
+    }
+
+    @PostMapping("/orders/{id}/payment/mock-approve")
+    public PaymentView approveMock(@PathVariable Long id,
+                                   @RequestHeader(value = "Authorization", required = false) String authorization,
+                                   @RequestHeader(value = "X-Tracking-Token", required = false) String trackingToken) {
+        authorizedOrder(id, authorization, trackingToken);
+        return view(paymentService.approveMock(id));
+    }
+
+    @GetMapping("/orders/{id}/tracking")
+    public TrackingView tracking(@PathVariable Long id,
+                                 @RequestHeader(value = "Authorization", required = false) String authorization,
+                                 @RequestHeader(value = "X-Tracking-Token", required = false) String trackingToken) {
+        CustomerOrder order = authorizedOrder(id, authorization, trackingToken);
+        Delivery delivery = order.getDelivery();
+        if (delivery == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Aguardando confirmação do pagamento.");
+        }
+        Courier courier = delivery.getCourier();
+        List<PositionView> trail = positions.findByDeliveryOrderByRecordedAtAsc(delivery).stream()
+                .map(p -> new PositionView(p.getLatitude(), p.getLongitude(), p.getRecordedAt())).toList();
+        if (trail.size() > 40) trail = trail.subList(trail.size() - 40, trail.size());
+
+        return new TrackingView(order.getId(), order.getStatus().name(), delivery.getStatus().name(),
+                delivery.getProgress(), delivery.getEtaAt(), courier.getName(), courier.getVehicle(),
+                courier.getLatitude(), courier.getLongitude(), delivery.getStoreLatitude(),
+                delivery.getStoreLongitude(), delivery.getCustomerLatitude(), delivery.getCustomerLongitude(),
+                delivery.getDistanceKm(), trail);
+    }
+
+    /** Webhook do Mercado Pago: assinatura validada antes de consultar e confirmar a transacao. */
+    @PostMapping("/payments/webhook/mercadopago")
+    public Map<String, Boolean> webhook(
+            @RequestHeader(value = "X-Signature", required = false) String signatureHeader,
+            @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+            @RequestBody Map<String, Object> body
+    ) {
+        Object data = body.get("data");
+        String paymentId = data instanceof Map<?, ?> map && map.get("id") != null
+                ? String.valueOf(map.get("id")) : null;
+        if (paymentId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook sem id de pagamento.");
+        }
+        signature.verify(signatureHeader, requestId, paymentId);
+        paymentService.confirmProviderPayment(paymentId);
+        return Map.of("received", true);
+    }
+
+    private CustomerOrder authorizedOrder(Long id, String authorization, String trackingToken) {
+        CustomerOrder order = orders.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido não encontrado."));
+        if (trackingToken != null && !trackingToken.isBlank()
+                && order.getTrackingTokenHash() != null
+                && TokenHasher.sha256(trackingToken).equals(order.getTrackingTokenHash())) {
+            return order;
+        }
+        auth.requireOwner(order.getCustomerEmail(), authorization);
+        return order;
     }
 
     private StoreView view(Store store) {
         return new StoreView(store.getId(), store.getName(), store.getDescription(), store.getImageUrl(),
                 store.getDeliveryFee(), store.getDeliveryMinutes(), store.getDeliveryMaxMinutes(),
                 store.getRating(), store.getOfferLabel(), store.getCategory().getId(),
-                store.getCategory().getName());
+                store.getCategory().getName(), store.getAddress(), store.getLatitude(), store.getLongitude());
     }
 
     private ProductView view(Product product) {
@@ -161,6 +280,15 @@ public class ApiController {
                 coupon.getCategoryScope(), release);
     }
 
+    private PaymentView view(Payment payment) {
+        if (payment == null) return null;
+        return new PaymentView(payment.getId(), payment.getProvider(), payment.getMethod(),
+                payment.getStatus().name(), payment.getAmount(), payment.getProviderPaymentId(),
+                payment.getPixQrCode(), payment.getPixQrCodeBase64(), payment.getPixCopyPaste(),
+                payment.getPaidAt(), payment.getFailureReason(),
+                allowMockApproval && "mock".equals(payment.getProvider()));
+    }
+
     private OrderView view(CustomerOrder order) {
         List<ItemView> items = order.getItems().stream()
                 .map(item -> new ItemView(
@@ -170,7 +298,10 @@ public class ApiController {
                 .toList();
         BigDecimal discount = order.getDiscount() == null ? BigDecimal.ZERO : order.getDiscount();
         return new OrderView(order.getId(), order.getCustomerName(), order.getCustomerEmail(),
-                order.getDeliveryAddress(), order.getSubtotal(), order.getDeliveryFee(), discount,
-                order.getCouponCode(), order.getTotal(), order.getStatus().name(), order.getCreatedAt(), items);
+                order.getDeliveryAddress(), order.getDeliveryLatitude(), order.getDeliveryLongitude(),
+                order.getCustomer() == null ? null : order.getCustomer().getId(),
+                order.getSubtotal(), order.getDeliveryFee(), discount,
+                order.getCouponCode(), order.getTotal(), order.getStatus().name(), order.getCreatedAt(),
+                items, view(order.getPayment()));
     }
 }
