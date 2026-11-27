@@ -34,9 +34,21 @@ Na primeira execução, o `DataSeeder` cadastra categorias, lojas e produtos dem
 | GET | `/api/stores` | Lista lojas; aceita `?categoryId=1` |
 | GET | `/api/stores/{id}` | Detalha uma loja |
 | GET | `/api/products` | Lista produtos; aceita `?storeId=1` ou `?search=burger` |
-| POST | `/api/orders` | Cria pedido e baixa estoque em transação |
+| GET | `/api/coupons` | Lista cupons ativos já liberados |
+| GET | `/api/promotions` | Lista banners promocionais ativos |
+| POST | `/api/orders` | Cria pedido, aplica cupom e baixa estoque em transação |
 | GET | `/api/orders?email=...` | Consulta pedidos pelo e-mail |
 | GET | `/api/orders/{id}` | Consulta um pedido |
+| POST | `/api/auth/register` | Cria uma conta (nome, e-mail e senha) |
+| POST | `/api/auth/login` | Entra com e-mail e senha |
+| GET | `/api/auth/me` | Retorna nome, e-mail, endereço e telefone do perfil |
+| PUT | `/api/auth/me` | Atualiza nome, endereço e telefone do perfil |
+
+### Autenticação
+As senhas são armazenadas com hash BCrypt. O login retorna um token de sessão assinado (HMAC-SHA256) válido por 7 dias, usado no cabeçalho `Authorization: Bearer <token>`. Defina `AUTH_SECRET` em produção; o valor padrão serve apenas para desenvolvimento.
+
+### Cupons
+O campo opcional `couponCode` é validado no servidor: código ativo, horário de liberação, valor mínimo do pedido e categoria elegível. O desconto nunca supera o subtotal e é registrado no pedido junto com o código usado.
 
 ### Exemplo de criação de pedido
 ```json
@@ -44,11 +56,12 @@ Na primeira execução, o `DataSeeder` cadastra categorias, lojas e produtos dem
   "customerName": "Ana Silva",
   "customerEmail": "ana@example.com",
   "deliveryAddress": "Rua das Flores, 100, Centro",
+  "couponCode": "ENTREGA10",
   "items": [{"productId": 1, "quantity": 2}]
 }
 ```
 
-Regras já implementadas: validação de dados, quantidade máxima por item, verificação de disponibilidade/estoque, baixa transacional do estoque e restrição de um pedido conter produtos de uma única loja.
+Regras já implementadas: validação de dados, quantidade máxima por item, verificação de disponibilidade/estoque, baixa transacional do estoque, restrição de um pedido conter produtos de uma única loja e aplicação de cupom com validação no servidor.
 
 ## Variáveis de ambiente
 - `DB_URL` (padrão `jdbc:postgresql://localhost:5432/entregaja`)
@@ -58,4 +71,4 @@ Regras já implementadas: validação de dados, quantidade máxima por item, ver
 As credenciais padrão são exclusivamente locais/de demonstração. Não as reutilize em produção.
 
 ## Limitações e próximos passos antes de produção
-Este pacote é um MVP acadêmico/funcional, não um serviço pronto para receber pagamentos reais. Ainda precisam ser implementados: autenticação e autorização (Spring Security/JWT), isolamento dos pedidos por usuário autenticado, painel de lojista/entregador, transições de status autorizadas, gateway de pagamento, cálculo de frete por distância, endereço geocodificado, rastreamento GPS, notificações, rate limiting, logs/auditoria, testes de integração, migrações Flyway e configuração de secrets/HTTPS. O status inicial do pedido é `RECEIVED`; não há endpoint público para alterá-lo deliberadamente.
+Este pacote é um MVP acadêmico/funcional, não um serviço pronto para receber pagamentos reais. Ainda precisam ser implementados: autorização por papéis, isolamento dos pedidos por usuário autenticado, painel de lojista/entregador, transições de status autorizadas, gateway de pagamento, cálculo de frete por distância, endereço geocodificado, rastreamento GPS, notificações, rate limiting, logs/auditoria, testes de integração, migrações Flyway e configuração de secrets/HTTPS. A autenticação básica já existe (cadastro/login/perfil com token assinado). O status inicial do pedido é `RECEIVED`; não há endpoint público para alterá-lo deliberadamente.
